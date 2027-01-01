@@ -1,5 +1,5 @@
 """
-Fetch active-satellite TLEs from CelesTrak and enrich with SATCAT metadata,
+Fetch active-satellite orbits from CelesTrak and enrich with SATCAT metadata,
 in one pass. Single source (CelesTrak): no auth, no pagination, and
 redistribution-friendly.
 
@@ -21,7 +21,7 @@ import sys
 from datetime import datetime, timezone
 import urllib.request
 
-GP_URL = "https://celestrak.org/NORAD/elements/gp.php?GROUP=active&FORMAT=tle"
+GP_URL = "https://celestrak.org/NORAD/elements/gp.php?GROUP=active&FORMAT=csv"
 SATCAT_URL = "https://celestrak.org/pub/satcat.csv"
 OUTPUT_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tles.json")
 UA = "satellite-tracker-ci/2.0 (+github-actions)"
@@ -98,14 +98,43 @@ def http_get(url: str, timeout: int = 180) -> str:
         return r.read().decode("utf-8", "replace")
 
 
-def parse_tle_text(text: str):
-    lines = [ln.rstrip() for ln in text.splitlines() if ln.strip()]
-    out = []
-    for i in range(0, len(lines) - 2, 3):
-        name, l1, l2 = lines[i].strip(), lines[i + 1], lines[i + 2]
-        if l1.startswith("1 ") and l2.startswith("2 "):
-            out.append((name, l1, l2))
-    return out
+# CelesTrak's TLE feed omits catalog numbers above 99999, so we fetch CSV and
+# write the lines ourselves, using Alpha-5 ids (100000 -> A0000; I and O unused).
+def alpha5(norad: int) -> str:
+    if norad < 100000:
+        return f"{norad:05d}"
+    return "ABCDEFGHJKLMNPQRSTUVWXYZ"[norad // 10000 - 10] + f"{norad % 10000:04d}"
+
+
+def tle_exp(value: str) -> str:
+    """TLE implied-decimal exponent field: 0.44295E-3 -> ' 44295-3'."""
+    x = float(value)
+    if x == 0:
+        return " 00000+0"
+    mantissa, exp = f"{abs(x):.4e}".split("e")
+    exp = int(exp) + 1
+    return f"{'-' if x < 0 else ' '}{mantissa.replace('.', '')}{'-' if exp < 0 else '+'}{abs(exp)}"
+
+
+def with_checksum(line: str) -> str:
+    return line + str(sum(int(c) if c.isdigit() else c == "-" for c in line) % 10)
+
+
+def tle_lines(row: dict):
+    sat = alpha5(int(row["NORAD_CAT_ID"]))
+    intl = row["OBJECT_ID"][2:].replace("-", "")
+    epoch = datetime.fromisoformat(row["EPOCH"])
+    day = (epoch - datetime(epoch.year, 1, 1)).total_seconds() / 86400 + 1
+    ndot = float(row["MEAN_MOTION_DOT"])
+    ndot_field = ("-" if ndot < 0 else " ") + f"{abs(ndot):.8f}"[1:]
+    ecc = f"{float(row['ECCENTRICITY']):.8f}"[2:9]
+    l1 = (f"1 {sat}{row['CLASSIFICATION_TYPE']} {intl:<8} {epoch:%y}{day:012.8f} {ndot_field} "
+          f"{tle_exp(row['MEAN_MOTION_DDOT'])} {tle_exp(row['BSTAR'])} "
+          f"{row['EPHEMERIS_TYPE']} {int(row['ELEMENT_SET_NO']):4d}")
+    l2 = (f"2 {sat} {float(row['INCLINATION']):8.4f} {float(row['RA_OF_ASC_NODE']):8.4f} {ecc} "
+          f"{float(row['ARG_OF_PERICENTER']):8.4f} {float(row['MEAN_ANOMALY']):8.4f} "
+          f"{float(row['MEAN_MOTION']):11.8f}{int(row['REV_AT_EPOCH']) % 100000:5d}")
+    return with_checksum(l1), with_checksum(l2)
 
 
 def load_satcat() -> dict:
@@ -120,9 +149,9 @@ def load_satcat() -> dict:
 
 
 def main() -> None:
-    print("Fetching CelesTrak active TLEs…")
-    stanzas = parse_tle_text(http_get(GP_URL, timeout=120))
-    print(f"  {len(stanzas):,} TLE stanzas")
+    print("Fetching CelesTrak active satellites…")
+    rows = list(csv.DictReader(io.StringIO(http_get(GP_URL, timeout=120))))
+    print(f"  {len(rows):,} satellites")
 
     print("Fetching CelesTrak SATCAT…")
     try:
@@ -135,13 +164,16 @@ def main() -> None:
     tles = []
     skipped = 0
     enriched = 0
-    for name, l1, l2 in stanzas:
+    for row in rows:
+        name = row["OBJECT_NAME"].strip()
         if not is_real_satellite(name):
             skipped += 1
             continue
         try:
-            norad = int(l1[2:7])
-        except ValueError:
+            norad = int(row["NORAD_CAT_ID"])
+            l1, l2 = tle_lines(row)
+        except (KeyError, ValueError, TypeError, IndexError) as e:
+            print(f"  skipped bad row {name!r}: {e}", file=sys.stderr)
             continue
         rec = {
             "norad": norad,
