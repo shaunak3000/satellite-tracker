@@ -42,7 +42,7 @@ Click any satellite (table row, sky-dome dot, or 3D point) to open a detail draw
 | `fetch_tles.py` | Fetches TLEs for all active satellites from [CelesTrak](https://celestrak.org/) and enriches them with SATCAT metadata (country, launch, orbit) in one pass |
 | `tles.json` | The resulting catalog, committed daily by CI |
 | `.github/workflows/fetch_tles.yml` | GitHub Action that runs the fetch every day at 06:00 UTC |
-| `analysis/` | Orbit-analytics notebook: full-catalog SGP4 coverage simulation (see below) |
+| `analysis/` | Orbit-analytics notebooks: coverage simulation and orbit decay (see below) |
 
 Orbit propagation uses [satellite.js](https://github.com/shashwatak/satellite-js) (SGP4) against each satellite's two-line element set. Charts are [Chart.js](https://www.chartjs.org/); the globe is [Three.js](https://threejs.org/), lazy-loaded only when you open the 3D view. Satellites are identified by NORAD catalog number throughout (names collide; catalog numbers don't). Debris and spent rocket bodies are filtered out at both fetch time and load time.
 
@@ -70,10 +70,26 @@ A few of the findings:
   them entirely past ~75°N. (The notebook's GEO pick is position-aware: it discovered that
   GOES 14, the in-orbit spare, has drifted to ~131°E and never rises over Minnesota.)
 
-The notebook also maps the whole population by altitude and inclination — every cluster is a
+The coverage notebook also maps the whole population by altitude and inclination — every cluster is a
 different engineering answer to "where do you want to be over Earth?":
 
 ![Active satellites by mean altitude and inclination](docs/population_map.png)
+
+### How fast do orbits fall?
+
+The daily catalog commits double as a time series, so [`analysis/decay.ipynb`](analysis/decay.ipynb)
+reads this repo's own git history to track how orbits have changed since March 2026.
+
+![ISS mean altitude over time, with reboosts marked](docs/iss_reboosts.png)
+
+- **The ISS loses about 40 m a day** and gets pushed back up every month or three.
+- **Altitude matters enormously:** typical daily loss drops about tenfold between 375 km and 475 km.
+- **Starlink is moving down:** over a quarter of tracked Starlinks flew above 500 km in March 2026,
+  and almost none did by the end of December.
+
+![Altitude lost per day against altitude](docs/drag_by_altitude.png)
+
+![Starlink altitude distribution by week](docs/starlink_altitudes.png)
 
 ## Running locally
 
