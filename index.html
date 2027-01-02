@@ -43,6 +43,13 @@
     min-height: 100vh;
   }
 
+  :focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+  .dd-name:focus { outline: none; }
+  .sr-only {
+    position: absolute; width: 1px; height: 1px; overflow: hidden;
+    clip-path: inset(50%); white-space: nowrap;
+  }
+
   /* ── Header ─────────────────────────────────────────────────── */
   header {
     display: flex;
@@ -216,18 +223,33 @@
   }
   thead th {
     background: var(--overlay);
-    color: var(--accent);
-    padding: 8px 12px;
     text-align: left;
     position: sticky;
     top: 0;
-    cursor: pointer;
-    user-select: none;
-    white-space: nowrap;
   }
+  thead button {
+    width: 100%;
+    padding: 8px 12px;
+    background: none;
+    border: none;
+    color: var(--accent);
+    font: inherit;
+    text-align: left;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  tbody button {
+    background: none;
+    border: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+  thead button:focus-visible { outline-offset: -2px; }
   thead th:hover { background: #585b70; }
-  thead th.sort-asc::after  { content: ' ▲'; font-size: 0.7em; }
-  thead th.sort-desc::after { content: ' ▼'; font-size: 0.7em; }
+  thead th.sort-asc button::after  { content: ' ▲' / ''; font-size: 0.7em; }
+  thead th.sort-desc button::after { content: ' ▼' / ''; font-size: 0.7em; }
   tbody tr { border-bottom: 1px solid var(--overlay); transition: background 0.1s; }
   tbody tr:hover { background: var(--surface); }
   tbody td { padding: 6px 12px; color: var(--text); }
@@ -261,12 +283,12 @@
   }
   #detail-drawer.open { transform: translateX(0); }
   .dd-close {
-    position: absolute; top: 10px; right: 12px;
+    position: absolute; top: 4px; right: 4px; width: 44px; height: 44px;
     background: none; border: none; color: var(--subtext);
     font-size: 1.4rem; line-height: 1; cursor: pointer;
   }
   .dd-close:hover { color: var(--text); }
-  .dd-name { font-size: 1.05rem; font-weight: 600; color: var(--accent); padding-right: 24px; }
+  .dd-name { font-size: 1.05rem; font-weight: 600; color: var(--accent); padding-right: 32px; }
   .dd-norad { color: var(--subtext); font-size: 0.8rem; margin-top: 2px; }
   .dd-cat { font-weight: 600; font-size: 0.78rem; margin-top: 8px; }
   .dd-status { font-size: 0.8rem; color: var(--military); margin-top: 4px; }
@@ -277,7 +299,7 @@
   .dd-grid dt { color: var(--subtext); }
   .dd-grid dd { color: var(--text); text-align: right; font-variant-numeric: tabular-nums; }
   .dd-section-title {
-    font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.05em;
+    font-weight: 400; font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.05em;
     color: var(--accent); margin-top: 20px; padding-bottom: 6px;
     border-bottom: 1px solid var(--overlay);
   }
@@ -325,6 +347,15 @@
   }
   #three-filter input { accent-color: var(--accent); cursor: pointer; margin: 0; }
 
+  @media (pointer: coarse), (max-width: 700px) {
+    #controls button, #three-back, #three-filter, .cat-cb, thead button, tbody button { min-height: 44px; }
+    #elev-slider { height: 44px; }
+    .cat-cb { padding-right: 8px; }
+    .cat-cb input, #three-filter input { width: 20px; height: 20px; }
+    tbody button { width: 100%; }
+    footer a { display: inline-block; padding: 12px 0; }
+  }
+
   footer {
     padding: 14px 20px 20px;
     border-top: 1px solid var(--overlay);
@@ -359,13 +390,13 @@
 
 <div id="controls">
   <div class="ctrl-group">
-    <span class="ctrl-label">Min Elevation</span>
-    <input type="range" id="elev-slider" min="0" max="90" step="10" value="10">
+    <label class="ctrl-label" for="elev-slider">Min Elevation</label>
+    <input type="range" id="elev-slider" min="0" max="90" step="10" value="10" aria-valuetext="10 degrees">
     <span id="elev-val">10°</span>
   </div>
   <div class="ctrl-group">
     <span class="ctrl-label">Show:</span>
-    <div class="cat-filters" id="cat-filters">
+    <div class="cat-filters" id="cat-filters" role="group" aria-label="Show categories">
       <!-- injected by JS -->
     </div>
   </div>
@@ -373,15 +404,16 @@
     <button id="locate-btn">⊙ Use My Location</button>
     <span id="loc-label">St Paul, MN (default)</span>
   </div>
-  <button id="three-toggle">Hide globe</button>
+  <button id="three-toggle" aria-controls="three-section">Hide globe</button>
   <button id="refresh-btn">↺ Refresh</button>
 </div>
 
 <div id="status-bar">Loading satellite catalog…</div>
 
+<main>
 <div id="three-section">
   <div id="three-wrap">
-    <div id="three-mount"></div>
+    <div id="three-mount" role="img" aria-label="3D globe showing every active satellite. The table below lists the ones above your horizon."></div>
     <button id="three-back">↩ Back to globe</button>
     <label id="three-filter" title="Show only the satellites matching the Min Elevation and category filters above">
       <input type="checkbox" id="three-filter-cb"> Match filters above
@@ -395,7 +427,7 @@
   <div class="chart-panel" id="dome-panel">
     <h2>Sky Dome</h2>
     <p class="chart-sub" id="dome-sub">Looking up from St Paul, MN — center is zenith (90°), edge is horizon (0°). North at top.</p>
-    <canvas id="sky-dome-canvas"></canvas>
+    <canvas id="sky-dome-canvas" role="img" aria-label="Map of the satellites above you by direction and height. The table below lists the same satellites."></canvas>
     <div class="legend" id="dome-legend"></div>
   </div>
 
@@ -403,30 +435,33 @@
   <div class="chart-panel">
     <h2>3-D Cross-Section</h2>
     <p class="chart-sub" id="scatter-sub">Altitude vs. distance along the ground from St Paul, MN to the point below each satellite.</p>
-    <div id="scatter-wrap"><canvas id="scatter-canvas"></canvas></div>
+    <div id="scatter-wrap"><canvas id="scatter-canvas" role="img" aria-label="Chart of altitude against ground distance. The table below lists the same satellites."></canvas></div>
     <div class="legend" id="scatter-legend"></div>
   </div>
 </div>
 
 <div id="table-section">
-  <h2>All Overhead Satellites</h2>
+  <h2 id="table-title">All Overhead Satellites</h2>
+  <p class="sr-only" id="table-help">Use the up and down arrow keys to move between satellites, and Enter to open details.</p>
   <div class="table-wrap">
-    <table>
+    <table aria-labelledby="table-title" aria-describedby="table-help">
       <thead id="table-head">
         <tr>
-          <th data-col="name">Satellite Name</th>
-          <th data-col="norad">NORAD ID</th>
-          <th data-col="elevation">Elevation °</th>
-          <th data-col="azimuth">Azimuth °</th>
-          <th data-col="height_km">Altitude (km)</th>
-          <th data-col="ground_km">Ground Dist (km)</th>
-          <th data-col="category">Category</th>
+          <th scope="col" data-col="name"><button type="button">Satellite Name</button></th>
+          <th scope="col" data-col="norad"><button type="button">NORAD ID</button></th>
+          <th scope="col" data-col="elevation"><button type="button">Elevation °</button></th>
+          <th scope="col" data-col="azimuth"><button type="button">Azimuth °</button></th>
+          <th scope="col" data-col="height_km"><button type="button">Altitude (km)</button></th>
+          <th scope="col" data-col="ground_km"><button type="button">Ground Dist (km)</button></th>
+          <th scope="col" data-col="category"><button type="button">Category</button></th>
         </tr>
       </thead>
       <tbody id="table-body"></tbody>
     </table>
   </div>
 </div>
+
+</main>
 
 <footer>
   Orbit data from <a href="https://celestrak.org/">CelesTrak</a>, refreshed daily ·
@@ -435,17 +470,19 @@
   Built by <a href="https://shaunak3000.github.io/homepage/">Shaunak Dabadghao</a>
 </footer>
 
-<aside id="detail-drawer" aria-hidden="true">
-  <button class="dd-close" id="dd-close" title="Close (Esc)">×</button>
-  <div class="dd-name" id="dd-name">—</div>
+<div id="announcer" class="sr-only" role="status"></div>
+
+<aside id="detail-drawer" aria-labelledby="dd-name" inert>
+  <button class="dd-close" id="dd-close" title="Close (Esc)" aria-label="Close details">×</button>
+  <h2 class="dd-name" id="dd-name" tabindex="-1">—</h2>
   <div class="dd-norad" id="dd-norad"></div>
   <div class="dd-cat" id="dd-cat"></div>
   <div class="dd-status" id="dd-status"></div>
-  <div class="dd-section-title">About</div>
+  <h3 class="dd-section-title">About</h3>
   <dl class="dd-grid" id="dd-about"></dl>
-  <div class="dd-section-title">Position</div>
+  <h3 class="dd-section-title">Position</h3>
   <dl class="dd-grid" id="dd-grid"></dl>
-  <div class="dd-section-title">Next Pass</div>
+  <h3 class="dd-section-title">Next Pass</h3>
   <div class="dd-nextpass" id="dd-nextpass">—</div>
 </aside>
 
@@ -513,6 +550,7 @@ const domeCanvas  = document.getElementById('sky-dome-canvas');
     cb.addEventListener('change', () => {
       catEnabled[cat] = cb.checked;
       renderAll();
+      announce();
       if (three && three.raf && three.filtered) updateSatPoints(true);
     });
     label.appendChild(cb);
@@ -542,6 +580,9 @@ function isRealSatellite(name) {
   if (n.includes('UNKNOWN') || n.includes('TBA')) return false;
   return true;
 }
+
+// Screen readers hear changes the user caused, not the 30-second refresh.
+function announce() { document.getElementById('announcer').textContent = statusBar.textContent; }
 
 // ─── localStorage cache ────────────────────────────────────────────────────
 function saveCache(tles) {
@@ -734,7 +775,7 @@ function drawSkyDome(sats) {
     ctx.fill();
     ctx.globalAlpha = 1;
 
-    domeHitMap.push({ x, y, r: dotR + 4, sat });
+    domeHitMap.push({ x, y, sat });
     if (String(sat.norad) === selectedNorad) selDot = { x, y, sat };
   }
 
@@ -835,7 +876,10 @@ function buildLegend(id, sats) {
 }
 
 // ─── Table ──────────────────────────────────────────────────────────────────
+let rovingNorad = null;   // the one satellite button that Tab reaches; arrows move it
+
 function updateTable(sats) {
+  const hadFocus = tableBody.contains(document.activeElement);
   let sorted = [...sats];
   const factor = sortDesc ? -1 : 1;
   sorted.sort((a, b) => {
@@ -843,9 +887,11 @@ function updateTable(sats) {
     return typeof av === 'number' ? factor * (av - bv) : factor * String(av).localeCompare(String(bv));
   });
 
+  if (!sorted.some(s => String(s.norad) === rovingNorad)) rovingNorad = sorted.length ? String(sorted[0].norad) : null;
+
   tableBody.innerHTML = sorted.map(s => `
     <tr data-norad="${s.norad}" class="${String(s.norad) === selectedNorad ? 'selected' : ''}">
-      <td>${s.name}</td>
+      <td><button type="button" tabindex="${String(s.norad) === rovingNorad ? 0 : -1}">${s.name}</button></td>
       <td class="norad">${s.norad}</td>
       <td>${s.elevation}°</td>
       <td>${s.azimuth}°</td>
@@ -853,6 +899,19 @@ function updateTable(sats) {
       <td>${s.ground_km.toLocaleString()} km</td>
       <td class="cat ${s.category}">${s.category}</td>
     </tr>`).join('');
+  if (hadFocus) focusRow(rovingNorad);
+}
+
+function rowButton(norad) { return tableBody.querySelector(`tr[data-norad="${norad}"] button`); }
+
+function focusRow(norad) {
+  const next = rowButton(norad);
+  if (!next) return;
+  const old = rowButton(rovingNorad);
+  if (old) old.tabIndex = -1;
+  rovingNorad = String(norad);
+  next.tabIndex = 0;
+  next.focus({ preventScroll: true });
 }
 
 // Wire table header sort
@@ -863,16 +922,31 @@ tableHead.querySelectorAll('th').forEach(th => {
     else { sortCol = col; sortDesc = col !== 'name'; }
     tableHead.querySelectorAll('th').forEach(h => h.className = '');
     th.className = sortDesc ? 'sort-desc' : 'sort-asc';
+    tableHead.querySelectorAll('th').forEach(h => h.removeAttribute('aria-sort'));
+    th.setAttribute('aria-sort', sortDesc ? 'descending' : 'ascending');
     updateTable(overhead);
   });
 });
 // Initial sort indicator
 tableHead.querySelector('[data-col="elevation"]').className = 'sort-desc';
+tableHead.querySelector('[data-col="elevation"]').setAttribute('aria-sort', 'descending');
 
 // Row click → select satellite (event delegation, survives innerHTML rebuilds)
 tableBody.addEventListener('click', e => {
   const tr = e.target.closest('tr');
   if (tr && tr.dataset.norad) selectSat(tr.dataset.norad);
+});
+
+tableBody.addEventListener('keydown', e => {
+  const row = e.target.closest('tr');
+  const next = row && {
+    ArrowDown: row.nextElementSibling, ArrowUp: row.previousElementSibling,
+    Home: tableBody.firstElementChild, End: tableBody.lastElementChild,
+  }[e.key];
+  if (!next) return;
+  e.preventDefault();
+  focusRow(next.dataset.norad);
+  next.scrollIntoView({ block: 'center' });
 });
 
 // ─── Render all views ───────────────────────────────────────────────────────
@@ -898,18 +972,22 @@ const drawer = document.getElementById('detail-drawer');
 
 function selectSat(norad) {
   norad = String(norad);
-  selectedNorad = (selectedNorad === norad) ? null : norad;   // click again to deselect
+  if (selectedNorad === norad) { clearSelection(); return; }   // click again to deselect
+  selectedNorad = norad;
   renderDrawer();
+  document.getElementById('dd-name').focus({ preventScroll: true });
   drawSkyDome(overhead);   // redraw to add/remove the selection ring
   updateTable(overhead);   // reapply the selected-row highlight
   update3DHighlight();     // move the 3D selection marker (no-op if 3D not open)
 }
 
 function clearSelection() {
+  const closed = selectedNorad, hadFocus = drawer.contains(document.activeElement);
   selectedNorad = null;
   renderDrawer();
   drawSkyDome(overhead);
   updateTable(overhead);
+  if (hadFocus) focusRow(rowButton(closed) ? closed : rovingNorad);
   update3DHighlight();
 }
 
@@ -1046,7 +1124,7 @@ function formatPass(data, now) {
 function renderDrawer() {
   if (!selectedNorad) {
     drawer.classList.remove('open');
-    drawer.setAttribute('aria-hidden', 'true');
+    drawer.inert = true;
     return;
   }
   const base = allTLEs.find(t => String(t.norad) === selectedNorad);
@@ -1108,22 +1186,25 @@ function renderDrawer() {
     passCache = { norad: selectedNorad, data: computeNextPass(base.line1, base.line2, now) };
   npEl.innerHTML = formatPass(passCache.data, now);
   drawer.classList.add('open');
-  drawer.setAttribute('aria-hidden', 'false');
+  drawer.inert = false;
 }
 
 document.getElementById('dd-close').addEventListener('click', clearSelection);
-document.addEventListener('keydown', e => { if (e.key === 'Escape') clearSelection(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && selectedNorad) clearSelection(); });
+
+function nearestDot(e) {
+  const rect = domeCanvas.getBoundingClientRect();
+  let best = null, bestD = 14;
+  for (const h of domeHitMap) {
+    const d = Math.hypot(e.clientX - rect.left - h.x, e.clientY - rect.top - h.y);
+    if (d <= bestD) { best = h.sat; bestD = d; }
+  }
+  return best;
+}
 
 // ─── Sky dome hover ─────────────────────────────────────────────────────────
 domeCanvas.addEventListener('mousemove', e => {
-  const rect = domeCanvas.getBoundingClientRect();
-  const mx = e.clientX - rect.left;
-  const my = e.clientY - rect.top;
-  let hit = null;
-  for (const h of domeHitMap) {
-    const dx = mx - h.x, dy = my - h.y;
-    if (dx * dx + dy * dy <= h.r * h.r) { hit = h.sat; break; }
-  }
+  const hit = nearestDot(e);
   if (hit) {
     tooltip.style.opacity = '1';
     tooltip.style.left  = (e.clientX + 14) + 'px';
@@ -1144,12 +1225,8 @@ domeCanvas.addEventListener('mouseleave', () => { tooltip.style.opacity = '0'; }
 
 // Sky dome click → select satellite
 domeCanvas.addEventListener('click', e => {
-  const rect = domeCanvas.getBoundingClientRect();
-  const mx = e.clientX - rect.left, my = e.clientY - rect.top;
-  for (const h of domeHitMap) {
-    const dx = mx - h.x, dy = my - h.y;
-    if (dx * dx + dy * dy <= h.r * h.r) { selectSat(h.sat.norad); return; }
-  }
+  const hit = nearestDot(e);
+  if (hit) selectSat(hit.norad);
 });
 
 // ─── Controls wiring ────────────────────────────────────────────────────────
@@ -1157,7 +1234,8 @@ elevSlider.addEventListener('input', () => {
   const snapped = Math.round(elevSlider.value / 10) * 10;
   elevSlider.value = snapped;
   elevVal.textContent = `${snapped}°`;
-  if (allTLEs.length) renderAll();
+  elevSlider.setAttribute('aria-valuetext', `${snapped} degrees`);
+  if (allTLEs.length) { renderAll(); announce(); }
   if (three && three.raf && three.filtered) updateSatPoints(true);
 });
 
@@ -1209,6 +1287,7 @@ locateBtn.addEventListener('click', () => {
       locateBtn.textContent = '⊙ Use My Location';
       locateBtn.classList.add('active');
       setObserver(latitude, longitude, label);
+      announce();
     },
     _err => {
       // Permission denied or unavailable — silently fall back to St Paul
@@ -1547,6 +1626,7 @@ async function init() {
     statusBar.textContent = `Error loading data: ${e.message}. Try refreshing.`;
     loadBarWrap.style.display = 'none';
   } finally {
+    announce();
     refreshBtn.disabled = false;
   }
 }
