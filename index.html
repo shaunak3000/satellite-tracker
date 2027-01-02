@@ -356,13 +356,13 @@
     background: rgba(17, 17, 27, 0.66); padding: 6px 10px; border-radius: 6px;
     pointer-events: none;
   }
-  #three-back {
-    position: absolute; top: 12px; left: 12px; display: none;
+  #three-mode {
+    position: absolute; top: 12px; left: 12px;
     background: var(--overlay); color: var(--text);
     border: 1px solid var(--subtext); border-radius: 6px;
     padding: 6px 12px; cursor: pointer; font-size: 0.8rem;
   }
-  #three-back:hover { background: #585b70; }
+  #three-mode:hover { background: #585b70; }
   #three-filter {
     position: absolute; top: 12px; right: 12px;
     display: flex; align-items: center; gap: 6px;
@@ -374,7 +374,7 @@
 
   @media (pointer: coarse), (max-width: 700px) {
     #search { flex-basis: 100%; }
-    #search-input, #search button, #controls button, #three-back, #three-filter, .cat-cb, thead button, tbody button { min-height: 44px; }
+    #search-input, #search button, #controls button, #three-mode, #three-filter, .cat-cb, thead button, tbody button { min-height: 44px; }
     #elev-slider { height: 44px; }
     .cat-cb { padding-right: 8px; }
     .cat-cb input, #three-filter input { width: 20px; height: 20px; }
@@ -445,7 +445,7 @@
 <div id="three-section">
   <div id="three-wrap">
     <div id="three-mount" role="img" aria-label="3D globe showing every active satellite. The table below lists the ones above your horizon."></div>
-    <button id="three-back">↩ Back to globe</button>
+    <button id="three-mode" hidden>See your own sky</button>
     <label id="three-filter" title="Show only the satellites matching the Min Elevation and category filters above">
       <input type="checkbox" id="three-filter-cb"> Match filters above
     </label>
@@ -1396,7 +1396,7 @@ const SCALE3D = 1 / 1000;                 // km → scene units
 const EARTH_R = 6371 * SCALE3D;           // ≈ 6.371 units
 let EARTH_TEX_OFFSET = 0;                 // radians — aligns the texture's longitude to the ECEF frame
 let three = null;
-const GLOBE_HINT = 'Drag to turn the Earth, pinch or Ctrl/⌘ + scroll to zoom. Select a dot for details, or the white pin to see your own sky.';
+const GLOBE_HINT = 'Drag to turn the Earth, pinch or Ctrl/⌘ + scroll to zoom. Select a dot for details.';
 let threeLib = false;
 const _catColor3D = {};
 
@@ -1484,18 +1484,25 @@ function initThree(mount) {
   );
   highlight.visible = false; scene.add(highlight);
 
-  const controls = new THREE.OrbitControls(camera, renderer.domElement);
-  renderer.domElement.style.touchAction = 'pan-y';   // vertical swipes scroll the page
-  controls.enableDamping = true; controls.dampingFactor = 0.08;
-  controls.minDistance = EARTH_R * 1.2; controls.maxDistance = EARTH_R * 40;
   camera.position.set(0, EARTH_R * 0.8, EARTH_R * 3.2);
-  controls.target.set(0, 0, 0); controls.update();
+
+  const globePoints = points.material;
+  const skyPoints = new THREE.PointsMaterial({
+    size: 7, sizeAttenuation: false, vertexColors: true, map: dotTexture(), transparent: true, depthWrite: false,
+  });
+  const globeParts = scene.children.filter(o => o.isMesh && o !== highlight || o.isLineSegments);
+  const sky = buildSky();
+  sky.visible = false; scene.add(sky);
 
   three = {
-    scene, camera, renderer, controls, points, pin, highlight, obsPos, mount, earth: earthMesh,
+    scene, camera, renderer, controls: null, points, pin, highlight, obsPos, mount, earth: earthMesh,
+    globePoints, skyPoints, globeParts, sky, skyLabels: {},
     mode: 'globe', filtered: false, lastUpdate: 0, pointIndex: [], tween: null, raf: null,
     satrecs: buildSatrecs(),
   };
+
+  setControls();
+  document.getElementById('three-mode').hidden = false;
 
   let downAt = null;
   renderer.domElement.addEventListener('pointerdown', e => { downAt = [e.clientX, e.clientY]; });
@@ -1510,11 +1517,109 @@ function initThree(mount) {
   animateThree();
 }
 
+// ─── Ground-level sky ───────────────────────────────────────────────────────
+function localAxes() {
+  const { latitude: f, longitude: l } = observer;
+  const dir = (x, y, z) => new THREE.Vector3(x, z, -y);   // same axis swap as toThree
+  return {
+    east:  dir(-Math.sin(l), Math.cos(l), 0),
+    north: dir(-Math.sin(f) * Math.cos(l), -Math.sin(f) * Math.sin(l), Math.cos(f)),
+    up:    dir(Math.cos(f) * Math.cos(l), Math.cos(f) * Math.sin(l), Math.sin(f)),
+  };
+}
+
+function dotTexture() {
+  const c = document.createElement('canvas'); c.width = c.height = 32;
+  const g = c.getContext('2d');
+  g.fillStyle = '#fff'; g.beginPath(); g.arc(16, 16, 15, 0, 2 * Math.PI); g.fill();
+  return new THREE.CanvasTexture(c);
+}
+
+function textSprite(text, height) {
+  const c = document.createElement('canvas'), font = '600 40px system-ui, sans-serif';
+  const g = c.getContext('2d'); g.font = font;
+  c.width = Math.ceil(g.measureText(text).width) + 16; c.height = 56;
+  g.font = font; g.textBaseline = 'middle'; g.fillStyle = '#cdd6f4';
+  g.fillText(text, 8, 28);
+  const map = new THREE.CanvasTexture(c); map.minFilter = THREE.LinearFilter;
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map, sizeAttenuation: false, depthTest: false, transparent: true }));
+  sprite.scale.set(height * c.width / c.height, height, 1);
+  return sprite;
+}
+
+// Ground, horizon, height circles and compass, in local axes: x east, y up, z south.
+function buildSky() {
+  const sky = new THREE.Group(), R = EARTH_R;
+  const ground = new THREE.Mesh(new THREE.CircleGeometry(R, 96), new THREE.MeshBasicMaterial({ color: 0x1b2230 }));
+  ground.rotation.x = -Math.PI / 2; sky.add(ground);
+  [[0, 0.9], [30, 0.3], [60, 0.3]].forEach(([deg, opacity]) => {
+    const e = deg * Math.PI / 180, ring = [];
+    for (let i = 0; i <= 96; i++) {
+      const a = i / 96 * 2 * Math.PI;
+      ring.push(new THREE.Vector3(R * Math.cos(e) * Math.sin(a), R * Math.sin(e), -R * Math.cos(e) * Math.cos(a)));
+    }
+    sky.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(ring),
+      new THREE.LineBasicMaterial({ color: 0xa6adc8, transparent: true, opacity })));
+  });
+  ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'].forEach((name, i) => {
+    const a = i * Math.PI / 4, label = textSprite(name, 0.07);
+    label.position.set(R * Math.sin(a), R * 0.05, -R * Math.cos(a));
+    sky.add(label);
+  });
+  return sky;
+}
+
+function placeSky() {
+  const { east, north, up } = localAxes();
+  three.sky.position.copy(three.obsPos);
+  three.sky.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(east, up, north.clone().negate()));
+}
+
+// Name the few satellites people look for, plus the selected one.
+function updateSkyLabels() {
+  const show = three.mode === 'planetarium' && !three.tween;
+  const wanted = show ? new Set([...Object.keys(NICKNAMES), selectedNorad]) : new Set();
+  const pos = three.points.geometry.attributes.position, seen = new Set();
+  if (show) three.pointIndex.forEach((ti, pi) => {
+    const id = String(allTLEs[ti].norad);
+    if (!wanted.has(id)) return;
+    let label = three.skyLabels[id];
+    if (!label) {
+      label = three.skyLabels[id] = textSprite(allTLEs[ti].name, 0.055);
+      label.center.set(-0.06, 0.5);
+      three.scene.add(label);
+    }
+    label.position.fromBufferAttribute(pos, pi);
+    seen.add(id);
+  });
+  Object.entries(three.skyLabels).forEach(([id, label]) => { label.visible = seen.has(id); });
+}
+
+// OrbitControls reads camera.up only when created, so each view gets its own.
+function setControls(target = new THREE.Vector3()) {
+  if (three.controls) three.controls.dispose();
+  const sky = three.mode === 'planetarium', at = three.camera.position.clone();
+  const c = three.controls = new THREE.OrbitControls(three.camera, three.renderer.domElement);
+  c.enableDamping = true; c.dampingFactor = 0.08;
+  if (sky) {   // the target sits just in front of the eye, so orbiting it turns the head
+    c.enableZoom = c.enablePan = false;
+    c.rotateSpeed = -0.35;
+    c.minPolarAngle = Math.PI / 2 - 0.1;
+    c.maxPolarAngle = Math.PI - 0.02;
+  } else {
+    c.minDistance = EARTH_R * 1.2; c.maxDistance = EARTH_R * 40;
+  }
+  three.renderer.domElement.style.touchAction = sky ? 'none' : 'pan-y';   // on the globe, vertical swipes scroll the page
+  three.camera.position.copy(at);
+  c.target.copy(target); c.update();
+}
+
 function update3DObserver() {
   if (!three) return;
   three.obsPos = toThree(satellite.geodeticToEcf(observer));
   three.pin.position.copy(three.obsPos);
   three.satrecs = buildSatrecs();
+  if (three.mode === 'planetarium') enterPlanetarium(0);
 }
 
 function updateSatPoints(force) {
@@ -1553,6 +1658,7 @@ function updateSatPoints(force) {
   g.computeBoundingSphere();
   three.pointIndex = idx;
   update3DHighlight();
+  updateSkyLabels();
 }
 
 function update3DHighlight() {
@@ -1570,12 +1676,27 @@ function update3DHighlight() {
       }
     }
   }
+  const sky = three.mode === 'planetarium';
+  if (shown && sky && three.highlight.position.clone().sub(three.obsPos).dot(three.obsPos) <= 0) shown = false;
+  three.highlight.scale.setScalar(sky ? three.highlight.position.distanceTo(three.camera.position) * 0.018 / (EARTH_R * 0.022) : 1);
   three.highlight.visible = shown;
 }
 
 function onThreeClick(ev) {
   if (!three || three.tween) return;
   const rect = three.renderer.domElement.getBoundingClientRect();
+  if (three.mode === 'planetarium') {
+    const pos = three.points.geometry.attributes.position, v = new THREE.Vector3();
+    let best = -1, bestD = 16;
+    for (let i = 0; i < pos.count; i++) {
+      v.fromBufferAttribute(pos, i).project(three.camera);
+      if (v.z > 1) continue;
+      const d = Math.hypot((v.x + 1) / 2 * rect.width - (ev.clientX - rect.left), (1 - v.y) / 2 * rect.height - (ev.clientY - rect.top));
+      if (d < bestD) { best = i; bestD = d; }
+    }
+    if (best >= 0) { selectSat(allTLEs[three.pointIndex[best]].norad); updateSkyLabels(); }
+    return;
+  }
   const m = new THREE.Vector2(
     ((ev.clientX - rect.left) / rect.width) * 2 - 1,
     -((ev.clientY - rect.top) / rect.height) * 2 + 1
@@ -1589,59 +1710,67 @@ function onThreeClick(ev) {
     if (allTLEs[i]) selectSat(allTLEs[i].norad);
     return;
   }
-  if (three.mode === 'globe' && ray.intersectObject(three.pin).length) enterPlanetarium();
+  if (ray.intersectObject(three.pin).length) enterPlanetarium();
 }
 
-function tweenCamera(toPos, toTarget, dur, done) {
+function tweenCamera(to, dur, done) {
+  const cam = three.camera;
   three.controls.enabled = false;
   three.tween = {
-    fromPos: three.camera.position.clone(), toPos: toPos.clone(),
-    fromTar: three.controls.target.clone(), toTar: toTarget.clone(),
-    start: performance.now(), dur, done,
+    from: { pos: cam.position.clone(), target: three.controls.target.clone(), up: cam.up.clone(), fov: cam.fov },
+    to, start: performance.now(), dur, done,
   };
 }
 
-function enterPlanetarium() {
+function showSkyParts(on) {
+  three.globeParts.forEach(o => { o.visible = !on; });
+  three.sky.visible = on;
+  three.points.material = on ? three.skyPoints : three.globePoints;
+  three.points.frustumCulled = !on;
+  updateSatPoints(true);
+}
+
+function enterPlanetarium(dur = 1300) {
   if (!three) return;
   three.mode = 'planetarium';
-  three.renderer.domElement.style.touchAction = 'none';
-  const up = three.obsPos.clone().normalize();
-  three.camera.up.copy(up);
-  const camPos = three.obsPos.clone().add(up.clone().multiplyScalar(EARTH_R * 0.01));
-  const target = three.obsPos.clone().add(up.clone().multiplyScalar(EARTH_R * 2));
-  three.controls.minDistance = EARTH_R * 0.004;
-  three.controls.maxDistance = EARTH_R * 4;
-  tweenCamera(camPos, target, 1300, () => updateSatPoints(true));
-  document.getElementById('three-back').style.display = 'inline-block';
+  placeSky();
+  const { north, up } = localAxes();
+  const south = observer.latitude >= 0;   // face the geostationary arc
+  const look = north.multiplyScalar(south ? -1 : 1).multiplyScalar(Math.cos(0.3)).addScaledVector(up, Math.sin(0.3));
+  const target = three.obsPos.clone().addScaledVector(up, EARTH_R * 0.003);
+  const pos = target.clone().addScaledVector(look, -EARTH_R * 0.0005);
+  tweenCamera({ pos, target, up, fov: 65 }, dur, () => { setControls(target); showSkyParts(true); });
+  document.getElementById('three-mode').textContent = 'Back to globe';
   document.getElementById('three-hint').textContent =
-    'Planetarium — drag to look around your sky. Only satellites above your horizon are shown. Click one to select.';
+    `Your sky now, facing ${south ? 'south' : 'north'}. Drag to look around, select a dot for details. Most satellites are too faint to see by eye.`;
 }
 
 function enterGlobe() {
   if (!three) return;
   three.mode = 'globe';
-  three.renderer.domElement.style.touchAction = 'pan-y';
-  three.camera.up.set(0, 1, 0);
-  three.controls.minDistance = EARTH_R * 1.2;
-  three.controls.maxDistance = EARTH_R * 40;
-  tweenCamera(new THREE.Vector3(0, EARTH_R * 0.8, EARTH_R * 3.2), new THREE.Vector3(0, 0, 0), 1300, () => updateSatPoints(true));
-  document.getElementById('three-back').style.display = 'none';
-  document.getElementById('three-hint').textContent =
-    GLOBE_HINT;
+  showSkyParts(false);
+  tweenCamera({
+    pos: new THREE.Vector3(0, EARTH_R * 0.8, EARTH_R * 3.2), target: new THREE.Vector3(),
+    up: new THREE.Vector3(0, 1, 0), fov: 45,
+  }, 1300, () => { setControls(); updateSatPoints(true); });
+  document.getElementById('three-mode').textContent = 'See your own sky';
+  document.getElementById('three-hint').textContent = GLOBE_HINT;
 }
 
 function animateThree() {
   if (!three) return;
   three.raf = requestAnimationFrame(animateThree);
   if (three.tween) {
-    const k = Math.min(1, (performance.now() - three.tween.start) / three.tween.dur);
+    const { from, to, start, dur, done } = three.tween, cam = three.camera;
+    const k = dur ? Math.min(1, (performance.now() - start) / dur) : 1;
     const e = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;   // easeInOutQuad
-    three.camera.position.lerpVectors(three.tween.fromPos, three.tween.toPos, e);
-    three.controls.target.lerpVectors(three.tween.fromTar, three.tween.toTar, e);
-    if (k >= 1) { const d = three.tween.done; three.tween = null; three.controls.enabled = true; if (d) d(); }
-  }
+    cam.position.lerpVectors(from.pos, to.pos, e);
+    cam.up.lerpVectors(from.up, to.up, e).normalize();
+    cam.fov = from.fov + (to.fov - from.fov) * e; cam.updateProjectionMatrix();
+    cam.lookAt(new THREE.Vector3().lerpVectors(from.target, to.target, e));
+    if (k >= 1) { three.tween = null; done(); }
+  } else three.controls.update();
   updateSatPoints(false);
-  three.controls.update();
   three.renderer.render(three.scene, three.camera);
 }
 
@@ -1657,7 +1786,9 @@ window.addEventListener('resize', resizeThree);
 (() => {
   const btn = document.getElementById('three-toggle');
   const section = document.getElementById('three-section');
-  document.getElementById('three-back').addEventListener('click', enterGlobe);
+  document.getElementById('three-mode').addEventListener('click', () => {
+    if (three.mode === 'globe') enterPlanetarium(); else enterGlobe();
+  });
   document.getElementById('three-filter-cb').addEventListener('change', e => {
     if (three) { three.filtered = e.target.checked; updateSatPoints(true); }
   });
