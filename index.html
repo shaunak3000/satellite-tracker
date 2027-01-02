@@ -92,8 +92,8 @@
   .cat-cb.Military { color: var(--military); }
   .cat-cb.Other    { color: var(--other); }
 
-  #refresh-btn {
-    margin-left: auto;
+  #three-toggle { margin-left: auto; }
+  #refresh-btn, #three-toggle {
     background: var(--overlay);
     color: var(--text);
     border: 1px solid var(--accent);
@@ -103,7 +103,7 @@
     font-size: 0.85rem;
     transition: background 0.15s;
   }
-  #refresh-btn:hover { background: var(--accent); color: var(--bg); }
+  #refresh-btn:hover, #three-toggle:hover { background: var(--accent); color: var(--bg); }
   #refresh-btn:disabled { opacity: 0.45; cursor: default; }
 
   #locate-btn {
@@ -292,8 +292,7 @@
   }
 
   /* ── 3D view ─────────────────────────────────────────────────── */
-  #three-toggle.active { background: var(--accent); color: #11111b; }
-  #three-section { display: none; padding: 0 20px 8px; }
+  #three-section { padding: 12px 20px 0; }
   #three-wrap {
     position: relative;
     border: 1px solid var(--overlay);
@@ -326,7 +325,18 @@
   }
   #three-filter input { accent-color: var(--accent); cursor: pointer; margin: 0; }
 
+  footer {
+    padding: 14px 20px 20px;
+    border-top: 1px solid var(--overlay);
+    color: var(--subtext);
+    font-size: 0.8rem;
+    line-height: 1.8;
+  }
+  footer a { color: var(--text); text-underline-offset: 3px; }
+  footer a:hover { color: var(--accent); }
+
   @media (max-width: 700px) {
+    #three-mount { height: 340px; }
     #charts-row { grid-template-columns: 1fr; }
     #detail-drawer {
       top: auto; bottom: 0; left: 0; right: 0;
@@ -363,11 +373,22 @@
     <button id="locate-btn">⊙ Use My Location</button>
     <span id="loc-label">St Paul, MN (default)</span>
   </div>
-  <button id="three-toggle">🛰 3D View</button>
+  <button id="three-toggle">Hide globe</button>
   <button id="refresh-btn">↺ Refresh</button>
 </div>
 
 <div id="status-bar">Loading satellite catalog…</div>
+
+<div id="three-section">
+  <div id="three-wrap">
+    <div id="three-mount"></div>
+    <button id="three-back">↩ Back to globe</button>
+    <label id="three-filter" title="Show only the satellites matching the Min Elevation and category filters above">
+      <input type="checkbox" id="three-filter-cb"> Match filters above
+    </label>
+    <div id="three-hint">Loading 3D…</div>
+  </div>
+</div>
 
 <div id="charts-row">
   <!-- Sky Dome -->
@@ -384,17 +405,6 @@
     <p class="chart-sub" id="scatter-sub">Altitude vs. distance along the ground from St Paul, MN to the point below each satellite.</p>
     <div id="scatter-wrap"><canvas id="scatter-canvas"></canvas></div>
     <div class="legend" id="scatter-legend"></div>
-  </div>
-</div>
-
-<div id="three-section">
-  <div id="three-wrap">
-    <div id="three-mount"></div>
-    <button id="three-back">↩ Back to globe</button>
-    <label id="three-filter" title="Show only the satellites matching the Min Elevation and category filters above">
-      <input type="checkbox" id="three-filter-cb"> Match filters above
-    </label>
-    <div id="three-hint">Loading 3D…</div>
   </div>
 </div>
 
@@ -417,6 +427,13 @@
     </table>
   </div>
 </div>
+
+<footer>
+  Orbit data from <a href="https://celestrak.org/">CelesTrak</a>, refreshed daily ·
+  <a href="https://github.com/shaunak3000/satellite-tracker">Source code</a> ·
+  <a href="https://github.com/shaunak3000/satellite-tracker/tree/main/analysis">Orbit analysis notebooks</a> ·
+  Built by <a href="https://shaunak3000.github.io/homepage/">Shaunak Dabadghao</a>
+</footer>
 
 <aside id="detail-drawer" aria-hidden="true">
   <button class="dd-close" id="dd-close" title="Close (Esc)">×</button>
@@ -1209,6 +1226,7 @@ const SCALE3D = 1 / 1000;                 // km → scene units
 const EARTH_R = 6371 * SCALE3D;           // ≈ 6.371 units
 let EARTH_TEX_OFFSET = 0;                 // radians — aligns the texture's longitude to the ECEF frame
 let three = null;
+const GLOBE_HINT = 'Drag to turn the Earth, pinch or Ctrl/⌘ + scroll to zoom. Select a dot for details, or the white pin to see your own sky.';
 let threeLib = false;
 const _catColor3D = {};
 
@@ -1240,7 +1258,7 @@ function buildSatrecs() {
 }
 
 function initThree(mount) {
-  const W = mount.clientWidth || 800, H = 520;
+  const W = mount.clientWidth || 800, H = mount.clientHeight || 520;
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x0b0b14);
 
@@ -1297,6 +1315,7 @@ function initThree(mount) {
   highlight.visible = false; scene.add(highlight);
 
   const controls = new THREE.OrbitControls(camera, renderer.domElement);
+  renderer.domElement.style.touchAction = 'pan-y';   // vertical swipes scroll the page
   controls.enableDamping = true; controls.dampingFactor = 0.08;
   controls.minDistance = EARTH_R * 1.2; controls.maxDistance = EARTH_R * 40;
   camera.position.set(0, EARTH_R * 0.8, EARTH_R * 3.2);
@@ -1308,9 +1327,15 @@ function initThree(mount) {
     satrecs: buildSatrecs(),
   };
 
-  renderer.domElement.addEventListener('click', onThreeClick);
-  document.getElementById('three-hint').textContent =
-    'Globe — drag to orbit Earth, scroll to zoom, click a satellite to select. Click the white pin to drop into your sky.';
+  let downAt = null;
+  renderer.domElement.addEventListener('pointerdown', e => { downAt = [e.clientX, e.clientY]; });
+  renderer.domElement.addEventListener('click', e => {
+    if (downAt && Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) > 5) return;   // end of a drag
+    onThreeClick(e);
+  });
+  // Plain scrolling moves the page; pinch gestures arrive as ctrl+wheel and still zoom.
+  mount.addEventListener('wheel', e => { if (!e.ctrlKey && !e.metaKey) e.stopPropagation(); }, true);
+  document.getElementById('three-hint').textContent = GLOBE_HINT;
   updateSatPoints(true);
   animateThree();
 }
@@ -1409,6 +1434,7 @@ function tweenCamera(toPos, toTarget, dur, done) {
 function enterPlanetarium() {
   if (!three) return;
   three.mode = 'planetarium';
+  three.renderer.domElement.style.touchAction = 'none';
   const up = three.obsPos.clone().normalize();
   three.camera.up.copy(up);
   const camPos = three.obsPos.clone().add(up.clone().multiplyScalar(EARTH_R * 0.01));
@@ -1424,13 +1450,14 @@ function enterPlanetarium() {
 function enterGlobe() {
   if (!three) return;
   three.mode = 'globe';
+  three.renderer.domElement.style.touchAction = 'pan-y';
   three.camera.up.set(0, 1, 0);
   three.controls.minDistance = EARTH_R * 1.2;
   three.controls.maxDistance = EARTH_R * 40;
   tweenCamera(new THREE.Vector3(0, EARTH_R * 0.8, EARTH_R * 3.2), new THREE.Vector3(0, 0, 0), 1300, () => updateSatPoints(true));
   document.getElementById('three-back').style.display = 'none';
   document.getElementById('three-hint').textContent =
-    'Globe — drag to orbit Earth, scroll to zoom, click a satellite to select. Click the white pin to drop into your sky.';
+    GLOBE_HINT;
 }
 
 function animateThree() {
@@ -1450,7 +1477,8 @@ function animateThree() {
 
 function resizeThree() {
   if (!three) return;
-  const W = three.mount.clientWidth, H = 520;
+  const W = three.mount.clientWidth, H = three.mount.clientHeight;
+  if (!W || !H) return;
   three.camera.aspect = W / H; three.camera.updateProjectionMatrix();
   three.renderer.setSize(W, H);
 }
@@ -1463,22 +1491,38 @@ window.addEventListener('resize', resizeThree);
   document.getElementById('three-filter-cb').addEventListener('change', e => {
     if (three) { three.filtered = e.target.checked; updateSatPoints(true); }
   });
-  btn.addEventListener('click', async () => {
-    if (section.style.display === 'block') {
-      section.style.display = 'none'; btn.classList.remove('active');
-      if (three && three.raf) { cancelAnimationFrame(three.raf); three.raf = null; }
-      return;
-    }
-    section.style.display = 'block'; btn.classList.add('active');
-    section.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  const HIDE_KEY = 'sat_globe_hidden';
+  const pause = () => { if (three && three.raf) { cancelAnimationFrame(three.raf); three.raf = null; } };
+
+  async function setGlobe(show) {
+    section.hidden = !show;
+    btn.textContent = show ? 'Hide globe' : 'Show globe';
+    if (!show) { pause(); return; }
     try {
       await loadThree();
+      if (section.hidden) return;
       if (!three) initThree(document.getElementById('three-mount'));
       else { resizeThree(); if (!three.raf) animateThree(); }
     } catch (e) {
       document.getElementById('three-hint').textContent = 'Could not load the 3D library (offline?).';
     }
+  }
+
+  btn.addEventListener('click', () => {
+    const show = section.hidden;
+    try { localStorage.setItem(HIDE_KEY, show ? '' : '1'); } catch (e) { /* storage blocked */ }
+    setGlobe(show);
   });
+
+  new IntersectionObserver(([entry]) => {   // no need to animate off-screen
+    if (!three || section.hidden) return;
+    if (!entry.isIntersecting) pause();
+    else if (!three.raf) animateThree();
+  }).observe(section);
+
+  let hidden = false;
+  try { hidden = localStorage.getItem(HIDE_KEY) === '1'; } catch (e) { /* storage blocked */ }
+  setGlobe(!hidden);
 })();
 
 // ─── Main init ───────────────────────────────────────────────────────────────
