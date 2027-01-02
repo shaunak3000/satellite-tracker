@@ -12,10 +12,12 @@ A single-page web app that shows every satellite above your horizon right now �
 
 - **Sky Dome** — a polar plot of the sky as seen from your location: center is straight up (zenith), the edge is the horizon, north at top. Each dot is a satellite overhead.
 - **3-D Cross-Section** — altitude vs. distance along the ground to the point below each satellite, a side-on view of everything passing over you.
-- **3D View** — an interactive Three.js globe (real NASA Blue Marble texture) with the full satellite cloud in Earth-centered coordinates. Click your observer pin to drop into a ground-level planetarium view showing only the satellites above your horizon; click any dot to select it. It opens first, and a button hides it; your choice is remembered.
+- **3D View** — an interactive Three.js globe (real NASA Blue Marble texture) with the full satellite cloud in Earth-centered coordinates. Choose "See your own sky" to stand at your location and look around at only the satellites above your horizon; click any dot to select it. It opens first, and a button hides it; your choice is remembered.
 - **Table** — every overhead satellite with name, NORAD ID, elevation, azimuth, altitude, and range, sortable by any column.
 
-![Main view — sky dome, cross-section, and the overhead table](docs/overview.png)
+![Ground-level view facing south, with the horizon, compass and geostationary arc](docs/sky.png)
+
+![Sky dome and altitude cross-section](docs/overview.png)
 
 ### Selection & detail drawer
 
@@ -29,6 +31,7 @@ Click any satellite (table row, sky-dome dot, or 3D point) to open a detail draw
 
 ### Controls
 
+- **Search** — find any satellite by name or NORAD ID, overhead or not, plus a **Next ISS pass** shortcut.
 - **Use My Location** — browser geolocation, with St Paul, MN as the silent default.
 - **Min Elevation slider** — hide satellites low on the horizon.
 - **Category filters** — ISS, Starlink, GPS, Weather, Military, Other. (Starlink is ~two-thirds of everything up there, so it gets its own toggle.)
