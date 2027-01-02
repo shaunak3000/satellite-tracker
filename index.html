@@ -1064,6 +1064,17 @@ function computeNextPass(line1, line2, fromDate) {
   const STEP = 60 * 1000, WINDOW = 36 * 3600 * 1000;
   const start = fromDate.getTime(), end = start + WINDOW;
 
+  // Low satellites climb several degrees between steps, so search around the best one.
+  const highest = t => {
+    let lo = Math.max(start, t - STEP), hi = t + STEP;
+    const elev = x => (lookAt(satrec, x) || { elev: -90 }).elev;
+    while (hi - lo > 500) {
+      const a = lo + (hi - lo) / 3, b = hi - (hi - lo) / 3;
+      if (elev(a) < elev(b)) lo = a; else hi = b;
+    }
+    return Math.round(elev((lo + hi) / 2));
+  };
+
   const first = lookAt(satrec, start);
   if (!first) return { state: 'none' };
   const startedAbove = first.elev >= PASS_MIN_ELEV;
@@ -1071,28 +1082,28 @@ function computeNextPass(line1, line2, fromDate) {
   let prev = first, prevT = start;
   let riseT = startedAbove ? start : null;
   let azRise = startedAbove ? first.az : null;
-  let peak = first.elev, everAbove = startedAbove, everBelow = !startedAbove;
+  let peak = first.elev, peakT = start, everAbove = startedAbove, everBelow = !startedAbove;
 
   for (let t = start + STEP; t <= end; t += STEP) {
     const cur = lookAt(satrec, t);
     if (!cur) { prev = null; prevT = t; continue; }
     if (cur.elev >= PASS_MIN_ELEV) everAbove = true; else everBelow = true;
-    if (riseT !== null && cur.elev > peak) peak = cur.elev;
+    if (riseT !== null && cur.elev > peak) { peak = cur.elev; peakT = t; }
 
     if (prev) {
       // rise crossing
       if (riseT === null && prev.elev < PASS_MIN_ELEV && cur.elev >= PASS_MIN_ELEV) {
         const f = (PASS_MIN_ELEV - prev.elev) / (cur.elev - prev.elev);
-        riseT = prevT + f * STEP; azRise = cur.az; peak = cur.elev;
+        riseT = prevT + f * STEP; azRise = cur.az; peak = cur.elev; peakT = t;
       }
       // set crossing (only meaningful after a rise)
       if (riseT !== null && prev.elev >= PASS_MIN_ELEV && cur.elev < PASS_MIN_ELEV) {
         const f = (prev.elev - PASS_MIN_ELEV) / (prev.elev - cur.elev);
         const setT = prevT + f * STEP;
         if (startedAbove && riseT === start)
-          return { state: 'overhead', set: new Date(setT), peak: Math.round(peak) };
+          return { state: 'overhead', set: new Date(setT), peak: highest(peakT) };
         return { state: 'upcoming', rise: new Date(riseT), set: new Date(setT),
-                 peak: Math.round(peak), azRise, azSet: prev.az };
+                 peak: highest(peakT), azRise, azSet: prev.az };
       }
     }
     prev = cur; prevT = t;
@@ -1100,7 +1111,7 @@ function computeNextPass(line1, line2, fromDate) {
 
   if (riseT !== null) {   // rose/started up but never set within the window
     if (startedAbove) return { state: 'always' };
-    return { state: 'upcoming', rise: new Date(riseT), set: null, peak: Math.round(peak), azRise, azSet: null };
+    return { state: 'upcoming', rise: new Date(riseT), set: null, peak: highest(peakT), azRise, azSet: null };
   }
   if (everAbove && !everBelow) return { state: 'always' };
   return { state: 'none' };
