@@ -11,7 +11,7 @@ A single-page web app that shows every satellite above your horizon right now �
 ### Views
 
 - **Sky Dome** — a polar plot of the sky as seen from your location: center is straight up (zenith), the edge is the horizon, north at top. Each dot is a satellite overhead.
-- **3-D Cross-Section** — altitude above ground vs. lateral distance, a side-on view of everything passing over you.
+- **3-D Cross-Section** — altitude vs. distance along the ground to the point below each satellite, a side-on view of everything passing over you.
 - **3D View** — an interactive Three.js globe (real NASA Blue Marble texture) with the full satellite cloud in Earth-centered coordinates. Click your observer pin to drop into a ground-level planetarium view showing only the satellites above your horizon; click any dot to select it.
 - **Table** — every overhead satellite with name, NORAD ID, elevation, azimuth, altitude, and range, sortable by any column.
 
@@ -21,7 +21,7 @@ A single-page web app that shows every satellite above your horizon right now �
 
 Click any satellite (table row, sky-dome dot, or 3D point) to open a detail drawer with:
 
-- Live position: elevation, azimuth, altitude, lateral distance, and range, updating in place.
+- Live position: elevation, azimuth, altitude, ground distance, and range, updating in place.
 - **Next-pass prediction** — when the satellite will next rise above 10°, where to look (compass direction), how high it will get, and how long it stays visible. Computed by stepping the orbit up to 36 hours ahead.
 - **About** — status, country, launch date and site, perigee–apogee altitude, orbit period, and inclination, from the CelesTrak satellite catalog.
 

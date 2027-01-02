@@ -381,7 +381,7 @@
   <!-- Cross-Section -->
   <div class="chart-panel">
     <h2>3-D Cross-Section</h2>
-    <p class="chart-sub" id="scatter-sub">Altitude above ground vs. lateral (ground) distance from St Paul, MN. Each dot is a satellite.</p>
+    <p class="chart-sub" id="scatter-sub">Altitude vs. distance along the ground from St Paul, MN to the point below each satellite.</p>
     <div id="scatter-wrap"><canvas id="scatter-canvas"></canvas></div>
     <div class="legend" id="scatter-legend"></div>
   </div>
@@ -409,7 +409,7 @@
           <th data-col="elevation">Elevation °</th>
           <th data-col="azimuth">Azimuth °</th>
           <th data-col="height_km">Altitude (km)</th>
-          <th data-col="lateral_km">Lateral Dist (km)</th>
+          <th data-col="ground_km">Ground Dist (km)</th>
           <th data-col="category">Category</th>
         </tr>
       </thead>
@@ -538,7 +538,7 @@ function loadCache() {
     const raw = localStorage.getItem(CACHE_KEY);
     if (!raw) return null;
     const { ts, tles } = JSON.parse(raw);
-    if (Date.now() - ts > CACHE_TTL) return null;
+    if (Date.now() - ts > CACHE_TTL || !tles.length) return null;
     return tles;
   } catch(e) { return null; }
 }
@@ -564,6 +564,7 @@ async function fetchAllTLEs(onProgress) {
       // Filter client-side too, so debris never shows even if tles.json predates
       // the server-side filter (e.g. an upstream-API outage stalled the refresh).
       const tles = data.tles.filter(t => isRealSatellite(t.name));
+      if (!tles.length) throw new Error('empty catalog');
       const age  = data.fetched_at ? ` · data from ${data.fetched_at.slice(0, 10)}` : '';
       onProgress(1, 1, `Loaded ${tles.length.toLocaleString()} satellites${age}`);
       saveCache(tles);
@@ -579,13 +580,15 @@ async function fetchAllTLEs(onProgress) {
   onProgress(0, totalPages, `Found ${total.toLocaleString()} satellites. Downloading (fallback)…`);
 
   const records = {};
+  let complete = true;
   for (let b = 0; b < totalPages; b += 8) {
     const batch = Array.from({length: Math.min(8, totalPages - b)}, (_, i) => b + i + 1);
     const results = await Promise.allSettled(
       batch.map(p => fetch(`https://tle.ivanstanojevic.me/api/tle/?page-size=100&page=${p}`).then(r=>r.json()).then(d=>d.member||[]))
     );
     results.forEach(r => {
-      if (r.status === 'fulfilled')
+      if (r.status !== 'fulfilled') complete = false;
+      else
         r.value.forEach(item => { if (item.satelliteId) records[item.satelliteId] = item; });
     });
     onProgress(b + batch.length, totalPages, `Fallback: ${b + batch.length}/${totalPages} pages…`);
@@ -594,12 +597,37 @@ async function fetchAllTLEs(onProgress) {
   const tles = Object.values(records)
     .filter(i => i.line1 && i.line2 && isRealSatellite(i.name))
     .map(i => ({ norad: i.satelliteId, name: i.name, line1: i.line1, line2: i.line2, category: categorize(i.name) }));
-  saveCache(tles);
+  if (!tles.length) throw new Error('no satellite data could be downloaded');
+  if (complete) saveCache(tles);
   onProgress(totalPages, totalPages, `Downloaded ${tles.length.toLocaleString()} satellites (fallback).`);
   return tles;
 }
 
 // ─── SGP4 position computation ─────────────────────────────────────────────
+function positionOf(tle, now, gmst) {
+  try {
+    const pv = satellite.propagate(satellite.twoline2satrec(tle.line1, tle.line2), now);
+    if (!pv || !pv.position) return null;
+    const look = satellite.ecfToLookAngles(observer, satellite.eciToEcf(pv.position, gmst));
+    if (!(look.rangeSat <= 200000)) return null;   // bad TLE propagation guard
+
+    const below = satellite.eciToGeodetic(pv.position, gmst);   // point on Earth under the satellite
+    const h = Math.sin((below.latitude - observer.latitude) / 2) ** 2 +
+      Math.cos(below.latitude) * Math.cos(observer.latitude) *
+      Math.sin((below.longitude - observer.longitude) / 2) ** 2;
+    return {
+      name:       tle.name,
+      norad:      tle.norad,
+      elevation:  Math.round(satellite.radiansToDegrees(look.elevation) * 10) / 10,
+      azimuth:    Math.round((satellite.radiansToDegrees(look.azimuth) + 360) % 360 * 10) / 10,
+      height_km:  Math.round(below.height),
+      ground_km:  Math.round(2 * 6371 * Math.asin(Math.min(1, Math.sqrt(h)))),
+      range_km:   Math.round(look.rangeSat),
+      category:   tle.category,
+    };
+  } catch (e) { return null; }   // malformed TLE
+}
+
 function computeOverhead(tles, minElevDeg) {
   const now = new Date();
   const gmst = satellite.gstime(now);
@@ -607,35 +635,8 @@ function computeOverhead(tles, minElevDeg) {
 
   for (const tle of tles) {
     if (!catEnabled[tle.category]) continue;
-    try {
-      const satrec = satellite.twoline2satrec(tle.line1, tle.line2);
-      const pv = satellite.propagate(satrec, now);
-      if (!pv || !pv.position) continue;
-
-      const ecf  = satellite.eciToEcf(pv.position, gmst);
-      const look = satellite.ecfToLookAngles(observer, ecf);
-      const elevDeg = satellite.radiansToDegrees(look.elevation);
-      const azDeg   = (satellite.radiansToDegrees(look.azimuth) + 360) % 360;
-      const range   = look.rangeSat;   // slant range km
-
-      if (elevDeg < minElevDeg) continue;
-      if (range > 200000) continue;   // bad TLE propagation guard
-
-      const elevRad   = look.elevation;
-      const heightKm  = range * Math.sin(elevRad);
-      const lateralKm = range * Math.cos(elevRad);
-
-      results.push({
-        name:       tle.name,
-        norad:      tle.norad || tle.line1.substring(2, 7).trim(),
-        elevation:  Math.round(elevDeg * 10) / 10,
-        azimuth:    Math.round(azDeg * 10) / 10,
-        height_km:  Math.round(heightKm),
-        lateral_km: Math.round(lateralKm),
-        range_km:   Math.round(range),
-        category:   tle.category,
-      });
-    } catch(e) { /* skip malformed TLE */ }
+    const pos = positionOf(tle, now, gmst);
+    if (pos && pos.elevation >= minElevDeg) results.push(pos);
   }
 
   results.sort((a, b) => b.elevation - a.elevation);
@@ -746,11 +747,13 @@ function updateScatter(sats) {
       label: cat,
       data: sats
         .filter(s => s.category === cat)
-        .map(s => ({ x: s.lateral_km, y: s.height_km, name: s.name })),
+        .map(s => ({ x: s.ground_km, y: s.height_km, name: s.name })),
       backgroundColor: CAT_COLORS[cat] + 'cc',
       pointRadius: 4,
       pointHoverRadius: 7,
     }));
+
+  buildLegend('scatter-legend', sats);
 
   if (scatterChart) {
     scatterChart.data.datasets = datasets;
@@ -772,7 +775,7 @@ function updateScatter(sats) {
           callbacks: {
             label: item => {
               const d = item.raw;
-              return ` ${d.name}  ${item.parsed.y.toLocaleString()} km up · ${item.parsed.x.toLocaleString()} km out`;
+              return ` ${d.name}  ${item.parsed.y.toLocaleString()} km up · ${item.parsed.x.toLocaleString()} km away along the ground`;
             }
           },
           backgroundColor: '#45475a',
@@ -784,7 +787,7 @@ function updateScatter(sats) {
       },
       scales: {
         x: {
-          title: { display: true, text: `Lateral Distance from ${observerLabel} (km)`, color: '#a6adc8' },
+          title: { display: true, text: `Ground distance from ${observerLabel} (km)`, color: '#a6adc8' },
           ticks: { color: '#a6adc8' },
           grid: { color: '#313244' },
         },
@@ -797,8 +800,6 @@ function updateScatter(sats) {
       }
     }
   });
-
-  buildLegend('scatter-legend', sats);
 }
 
 // ─── Legend builder ─────────────────────────────────────────────────────────
@@ -832,7 +833,7 @@ function updateTable(sats) {
       <td>${s.elevation}°</td>
       <td>${s.azimuth}°</td>
       <td>${s.height_km.toLocaleString()} km</td>
-      <td>${s.lateral_km.toLocaleString()} km</td>
+      <td>${s.ground_km.toLocaleString()} km</td>
       <td class="cat ${s.category}">${s.category}</td>
     </tr>`).join('');
 }
@@ -1031,20 +1032,20 @@ function renderDrawer() {
     drawer.setAttribute('aria-hidden', 'true');
     return;
   }
-  const live = overhead.find(s => String(s.norad) === selectedNorad);
   const base = allTLEs.find(t => String(t.norad) === selectedNorad);
-  if (!live && !base) { clearSelection(); return; }   // stale id — nothing to show
+  if (!base) { clearSelection(); return; }   // stale id — nothing to show
 
-  const meta  = live || base;
-  const color = CAT_COLORS[meta.category];
-  document.getElementById('dd-name').textContent  = meta.name;
+  const now  = new Date();
+  const live = positionOf(base, now, satellite.gstime(now));
+  const color = CAT_COLORS[base.category];
+  document.getElementById('dd-name').textContent  = base.name;
   document.getElementById('dd-norad').textContent = 'NORAD ' + selectedNorad;
   const catEl = document.getElementById('dd-cat');
-  catEl.textContent = meta.category;
+  catEl.textContent = base.category;
   catEl.style.color = color;
 
   // About: launch (from TLE) + any SATCAT fields merged into the record
-  const rec = base || live;
+  const rec = base;
   const li = launchInfo(rec && rec.line1);
   const about = [];
   if (rec) {
@@ -1057,7 +1058,7 @@ function renderDrawer() {
     if (rec.launchSite) about.push(ddRow('From', rec.launchSite));
     if (rec.perigeeKm && rec.apogeeKm) {
       const pe = rec.perigeeKm, ap = rec.apogeeKm;
-      about.push(ddRow('Altitude', (ap - pe) <= 30
+      about.push(ddRow('Orbit altitude', (ap - pe) <= 30
         ? `~${pe.toLocaleString()} km`
         : `${pe.toLocaleString()}–${ap.toLocaleString()} km`));
     }
@@ -1071,28 +1072,24 @@ function renderDrawer() {
 
   const statusEl = document.getElementById('dd-status');
   const grid     = document.getElementById('dd-grid');
-  if (live) {
-    statusEl.textContent = '';
+  if (live && live.elevation >= 0) {
+    statusEl.textContent = !catEnabled[live.category] ? 'Hidden by your filters'
+      : live.elevation < parseInt(elevSlider.value) ? `Low in the sky, below your ${elevSlider.value}° minimum` : '';
     grid.innerHTML =
       ddRow('Elevation',    live.elevation + '°') +
       ddRow('Azimuth',      live.azimuth + '° (' + compass(live.azimuth) + ')') +
       ddRow('Altitude',     live.height_km.toLocaleString() + ' km') +
-      ddRow('Lateral dist', live.lateral_km.toLocaleString() + ' km') +
+      ddRow('Ground distance', live.ground_km.toLocaleString() + ' km') +
       ddRow('Slant range',  live.range_km.toLocaleString() + ' km');
   } else {
-    statusEl.textContent = 'Below horizon now';
+    statusEl.textContent = live ? 'Below horizon now' : 'Position unavailable';
     grid.innerHTML = '';
   }
   const npEl = document.getElementById('dd-nextpass');
-  if (base) {
-    const now = new Date();
-    const stale = passCache.data && passCache.data.set && passCache.data.set.getTime() < now.getTime();
-    if (passCache.norad !== selectedNorad || stale)
-      passCache = { norad: selectedNorad, data: computeNextPass(base.line1, base.line2, now) };
-    npEl.innerHTML = formatPass(passCache.data, now);
-  } else {
-    npEl.textContent = '—';
-  }
+  const stale = passCache.data && passCache.data.set && passCache.data.set.getTime() < now.getTime();
+  if (passCache.norad !== selectedNorad || stale)
+    passCache = { norad: selectedNorad, data: computeNextPass(base.line1, base.line2, now) };
+  npEl.innerHTML = formatPass(passCache.data, now);
   drawer.classList.add('open');
   drawer.setAttribute('aria-hidden', 'false');
 }
@@ -1120,7 +1117,7 @@ domeCanvas.addEventListener('mousemove', e => {
       `Elevation: ${hit.elevation}°<br>` +
       `Azimuth: ${hit.azimuth}°<br>` +
       `Altitude: ${hit.height_km.toLocaleString()} km<br>` +
-      `Lateral: ${hit.lateral_km.toLocaleString()} km<br>` +
+      `Ground distance: ${hit.ground_km.toLocaleString()} km<br>` +
       `<span style="color:${CAT_COLORS[hit.category]}">${hit.category}</span>`;
   } else {
     tooltip.style.opacity = '0';
@@ -1165,14 +1162,15 @@ const locLabel   = document.getElementById('loc-label');
 function setObserver(lat, lon, label) {
   observer = { latitude: satellite.degreesToRadians(lat), longitude: satellite.degreesToRadians(lon), height: 0.1 };
   observerLabel = label;
+  passCache = { norad: null, data: null };
   locLabel.textContent = label;
   document.getElementById('dome-sub').textContent =
     `Looking up from ${label} — center is zenith (90°), edge is horizon (0°). North at top.`;
   document.getElementById('scatter-sub').textContent =
-    `Altitude above ground vs. lateral (ground) distance from ${label}. Each dot is a satellite.`;
+    `Altitude vs. distance along the ground from ${label} to the point below each satellite.`;
   // Update scatter axis label if chart already exists
   if (scatterChart) {
-    scatterChart.options.scales.x.title.text = `Lateral Distance from ${label} (km)`;
+    scatterChart.options.scales.x.title.text = `Ground distance from ${label} (km)`;
     scatterChart.update('none');
   }
   if (allTLEs.length) renderAll();
@@ -1500,6 +1498,7 @@ async function init() {
     allTLEs = loaded.map(t => ({ ...t, norad: t.norad ?? t.line1.substring(2, 7).trim() }));
     loadBarWrap.style.display = 'none';
     renderAll();
+    if (three) { three.satrecs = buildSatrecs(); updateSatPoints(true); }
   } catch(e) {
     statusBar.textContent = `Error loading data: ${e.message}. Try refreshing.`;
     loadBarWrap.style.display = 'none';
