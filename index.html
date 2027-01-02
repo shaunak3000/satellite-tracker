@@ -141,7 +141,7 @@
   /* ── Charts row ──────────────────────────────────────────────── */
   #charts-row {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 12px;
     padding: 12px 20px;
   }
@@ -368,7 +368,7 @@
 
   @media (max-width: 700px) {
     #three-mount { height: 340px; }
-    #charts-row { grid-template-columns: 1fr; }
+    #charts-row { grid-template-columns: minmax(0, 1fr); }
     #detail-drawer {
       top: auto; bottom: 0; left: 0; right: 0;
       width: 100%; max-width: 100%; height: auto; max-height: 70vh;
@@ -383,7 +383,7 @@
 
 <header>
   <h1>Satellite Overhead Tracker</h1>
-  <span class="coords">St Paul, MN &nbsp;·&nbsp; 44.9537°N &nbsp;93.0900°W</span>
+  <span class="coords" id="header-loc">St Paul, MN &nbsp;·&nbsp; 44.9537°N &nbsp;93.0900°W</span>
 </header>
 
 <div id="load-bar-wrap"><div id="load-bar"></div></div>
@@ -582,7 +582,7 @@ function isRealSatellite(name) {
 }
 
 // Screen readers hear changes the user caused, not the 30-second refresh.
-function announce() { document.getElementById('announcer').textContent = statusBar.textContent; }
+function announce(text = statusBar.textContent) { document.getElementById('announcer').textContent = text; }
 
 // ─── localStorage cache ────────────────────────────────────────────────────
 function saveCache(tles) {
@@ -1259,6 +1259,8 @@ function setObserver(lat, lon, label) {
   observerLabel = label;
   passCache = { norad: null, data: null };
   locLabel.textContent = label;
+  document.getElementById('header-loc').textContent = label;
+  document.title = `Satellite Overhead — ${label}`;
   document.getElementById('dome-sub').textContent =
     `Looking up from ${label} — center is zenith (90°), edge is horizon (0°). North at top.`;
   document.getElementById('scatter-sub').textContent =
@@ -1272,9 +1274,15 @@ function setObserver(lat, lon, label) {
   update3DObserver();
 }
 
+function locationFailed(reason) {
+  const place = observerLabel.replace(' (default)', '');
+  locLabel.textContent = `${reason} Still showing ${place}.`;
+  announce(locLabel.textContent);
+}
+
 locateBtn.addEventListener('click', () => {
   if (!navigator.geolocation) {
-    locLabel.textContent = 'Geolocation not supported — using St Paul';
+    locationFailed("This browser can't share your location.");
     return;
   }
   locateBtn.disabled = true;
@@ -1282,19 +1290,19 @@ locateBtn.addEventListener('click', () => {
   navigator.geolocation.getCurrentPosition(
     pos => {
       const { latitude, longitude } = pos.coords;
-      const label = `${latitude.toFixed(2)}°N, ${Math.abs(longitude).toFixed(2)}°${longitude < 0 ? 'W' : 'E'}`;
+      const label = `${Math.abs(latitude).toFixed(2)}°${latitude < 0 ? 'S' : 'N'}, ${Math.abs(longitude).toFixed(2)}°${longitude < 0 ? 'W' : 'E'}`;
       locateBtn.disabled = false;
       locateBtn.textContent = '⊙ Use My Location';
       locateBtn.classList.add('active');
       setObserver(latitude, longitude, label);
       announce();
     },
-    _err => {
-      // Permission denied or unavailable — silently fall back to St Paul
+    err => {
       locateBtn.disabled = false;
       locateBtn.textContent = '⊙ Use My Location';
-      locLabel.textContent = 'St Paul, MN (default)';
-      setObserver(ST_PAUL_DEG.lat, ST_PAUL_DEG.lon, 'St Paul, MN (default)');
+      locationFailed(err.code === err.PERMISSION_DENIED
+        ? 'Location is blocked. Allow it for this site in your browser settings, then try again.'
+        : "Couldn't find your location. Try again in a moment.");
     },
     { timeout: 8000, maximumAge: 300000 }
   );
