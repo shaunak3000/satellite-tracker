@@ -2,26 +2,27 @@
 
 **Live app: [shaunak3000.github.io/satellite-tracker](https://shaunak3000.github.io/satellite-tracker/)**
 
-[![3D globe view — every active satellite in Earth-centered coordinates](docs/globe.png)](https://shaunak3000.github.io/satellite-tracker/)
+[![The app's opening view: a live globe with every active satellite, type switches and the next passes](docs/globe.png)](https://shaunak3000.github.io/satellite-tracker/)
 
-A single-page web app that shows every satellite above your horizon right now — computed entirely in your browser from live orbital data. No backend, no API keys: the page loads a daily-refreshed catalog of ~15,700 active satellites and propagates each orbit locally with SGP4.
+A single-page web app that shows every satellite above your horizon right now — computed entirely in your browser from live orbital data. No backend, no API keys: the page loads a daily-refreshed catalog of ~17,000 active satellites and propagates each orbit locally with SGP4.
 
 ## What's in the app
 
 ### Views
 
-- **Sky Dome** — a polar plot of the sky as seen from your location: center is straight up (zenith), the edge is the horizon, north at top. Each dot is a satellite overhead.
-- **3-D Cross-Section** — altitude vs. distance along the ground to the point below each satellite, a side-on view of everything passing over you.
-- **3D View** — an interactive Three.js globe (real NASA Blue Marble texture) with the full satellite cloud in Earth-centered coordinates. Choose "See your own sky" to stand at your location and look around at only the satellites above your horizon; click any dot to select it. It opens first, and a button hides it; your choice is remembered.
-- **Table** — every overhead satellite with name, NORAD ID, elevation, azimuth, altitude, and range, sortable by any column.
+- **Globe** — an interactive Three.js globe (real NASA Blue Marble texture) that fills the opening screen with every active satellite. Choose "See your own sky" to stand at your location and look around at only the satellites above your horizon; click any dot to select it. A button hides the globe, and your choice is remembered.
+- **Next over you** — the next four passes of the International Space Station, Tiangong and Hubble over your location.
+- **Your sky as a map** — a polar plot of the sky: center is straight up, the edge is the horizon, north at top.
+- **How high they fly** — altitude against distance along the ground, on a log scale so low and geostationary orbits both show.
+- **Table** — every overhead satellite with name, catalog number, height in the sky, direction, altitude, and ground distance, sortable by any column.
 
 ![Ground-level view facing south, with the horizon, compass and geostationary arc](docs/sky.png)
 
-![Sky dome and altitude cross-section](docs/overview.png)
+![Sky map and altitude chart](docs/overview.png)
 
 ### Selection & detail drawer
 
-Click any satellite (table row, sky-dome dot, or 3D point) to open a detail drawer with:
+Click any satellite (table row, pass, or any dot) to open a detail drawer with:
 
 - Live position: elevation, azimuth, altitude, ground distance, and range, updating in place.
 - **Next-pass prediction** — when the satellite will next rise above 10°, where to look (compass direction), how high it will get, and how long it stays visible. Computed by stepping the orbit up to 36 hours ahead.
@@ -31,10 +32,10 @@ Click any satellite (table row, sky-dome dot, or 3D point) to open a detail draw
 
 ### Controls
 
-- **Search** — find any satellite by name or NORAD ID, overhead or not, plus a **Next ISS pass** shortcut.
-- **Use My Location** — browser geolocation, with St Paul, MN as the silent default.
-- **Min Elevation slider** — hide satellites low on the horizon.
-- **Category filters** — ISS, Starlink, GPS, Weather, Military, Other. (Starlink is ~two-thirds of everything up there, so it gets its own toggle.)
+- **Search** — find any satellite by name or NORAD ID, overhead or not.
+- **Use my location** — browser geolocation, with St Paul, MN as the silent default.
+- **Minimum height slider** — hide satellites low on the horizon.
+- **Type switches** — Space station (ISS), Starlink, Navigation, Weather, Military, Everything else; they filter the globe, charts and table together. (Starlink is ~two-thirds of everything up there, so it gets its own toggle.)
 - Positions recompute every 30 seconds; the catalog itself is cached in your browser for 24 hours.
 
 ## How it works
@@ -42,6 +43,7 @@ Click any satellite (table row, sky-dome dot, or 3D point) to open a detail draw
 | Piece | Role |
 | --- | --- |
 | `index.html` | The entire app — UI, orbit propagation, and all three visualizations in one file |
+| `assets/fonts/` | The Geist typeface, self-hosted under the SIL Open Font License |
 | `fetch_tles.py` | Fetches TLEs for all active satellites from [CelesTrak](https://celestrak.org/) and enriches them with SATCAT metadata (country, launch, orbit) in one pass |
 | `tles.json` | The resulting catalog, committed daily by CI |
 | `.github/workflows/fetch_tles.yml` | GitHub Action that runs the fetch every day at 06:00 UTC |
