@@ -55,11 +55,36 @@
     display: flex;
     justify-content: space-between;
     align-items: center;
+    flex-wrap: wrap;
+    gap: 10px 20px;
     padding: 14px 20px 10px;
     border-bottom: 1px solid var(--overlay);
   }
   header h1 { font-size: 1.25rem; color: var(--accent); font-weight: 600; }
   header .coords { color: var(--subtext); font-size: 0.85rem; }
+
+  #search { position: relative; display: flex; gap: 8px; flex: 0 1 440px; }
+  #search-input {
+    flex: 1; min-width: 0;
+    background: var(--surface); color: var(--text);
+    border: 1px solid var(--subtext); border-radius: 6px;
+    padding: 6px 10px; font: inherit;
+  }
+  #search-input::placeholder { color: var(--subtext); }
+  #search-results {
+    position: absolute; top: calc(100% + 4px); left: 0; right: 0; z-index: 150;
+    background: var(--surface); border: 1px solid var(--subtext); border-radius: 6px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+    list-style: none; padding: 4px;
+  }
+  #search-results button {
+    display: flex; justify-content: space-between; gap: 12px; width: 100%;
+    background: none; border: none; border-radius: 4px; color: var(--text);
+    padding: 8px 10px; font: inherit; text-align: left; cursor: pointer;
+  }
+  #search-results button:hover, #search-results button:focus-visible { background: var(--overlay); }
+  #search-results span, #search-results p { color: var(--subtext); }
+  #search-results p { padding: 8px 10px; }
 
   /* ── Loading bar ─────────────────────────────────────────────── */
   #load-bar-wrap {
@@ -100,7 +125,7 @@
   .cat-cb.Other    { color: var(--other); }
 
   #three-toggle { margin-left: auto; }
-  #refresh-btn, #three-toggle {
+  #refresh-btn, #three-toggle, #iss-btn {
     background: var(--overlay);
     color: var(--text);
     border: 1px solid var(--accent);
@@ -110,8 +135,8 @@
     font-size: 0.85rem;
     transition: background 0.15s;
   }
-  #refresh-btn:hover, #three-toggle:hover { background: var(--accent); color: var(--bg); }
-  #refresh-btn:disabled { opacity: 0.45; cursor: default; }
+  #refresh-btn:hover, #three-toggle:hover, #iss-btn:hover { background: var(--accent); color: var(--bg); }
+  #refresh-btn:disabled, #iss-btn:disabled { opacity: 0.45; cursor: default; }
 
   #locate-btn {
     background: var(--overlay);
@@ -348,7 +373,8 @@
   #three-filter input { accent-color: var(--accent); cursor: pointer; margin: 0; }
 
   @media (pointer: coarse), (max-width: 700px) {
-    #controls button, #three-back, #three-filter, .cat-cb, thead button, tbody button { min-height: 44px; }
+    #search { flex-basis: 100%; }
+    #search-input, #search button, #controls button, #three-back, #three-filter, .cat-cb, thead button, tbody button { min-height: 44px; }
     #elev-slider { height: 44px; }
     .cat-cb { padding-right: 8px; }
     .cat-cb input, #three-filter input { width: 20px; height: 20px; }
@@ -383,6 +409,11 @@
 
 <header>
   <h1>Satellite Overhead Tracker</h1>
+  <form id="search" role="search" autocomplete="off">
+    <input type="search" id="search-input" aria-label="Find a satellite by name or NORAD ID" placeholder="Find a satellite, e.g. Hubble" disabled>
+    <button type="button" id="iss-btn" disabled>Next ISS pass</button>
+    <ul id="search-results" aria-label="Search results" hidden></ul>
+  </form>
   <span class="coords" id="header-loc">St Paul, MN &nbsp;·&nbsp; 44.9537°N &nbsp;93.0900°W</span>
 </header>
 
@@ -478,12 +509,12 @@
   <div class="dd-norad" id="dd-norad"></div>
   <div class="dd-cat" id="dd-cat"></div>
   <div class="dd-status" id="dd-status"></div>
+  <h3 class="dd-section-title">Next Pass</h3>
+  <div class="dd-nextpass" id="dd-nextpass">—</div>
   <h3 class="dd-section-title">About</h3>
   <dl class="dd-grid" id="dd-about"></dl>
   <h3 class="dd-section-title">Position</h3>
   <dl class="dd-grid" id="dd-grid"></dl>
-  <h3 class="dd-section-title">Next Pass</h3>
-  <div class="dd-nextpass" id="dd-nextpass">—</div>
 </aside>
 
 <div id="sky-tooltip"></div>
@@ -1202,6 +1233,58 @@ function nearestDot(e) {
   return best;
 }
 
+// ─── Search ─────────────────────────────────────────────────────────────────
+const ISS = 25544;
+const NICKNAMES = { [ISS]: 'INTERNATIONAL SPACE STATION', 20580: 'HUBBLE SPACE TELESCOPE', 48274: 'TIANGONG CHINESE SPACE STATION' };
+const searchInput   = document.getElementById('search-input');
+const searchResults = document.getElementById('search-results');
+const issBtn        = document.getElementById('iss-btn');
+
+function findSats(query) {
+  const q = query.trim().toUpperCase();
+  if (!q) return [];
+  const rank = t => {
+    const nick = NICKNAMES[t.norad] || '';
+    if (String(t.norad) === q || t.name === q || (nick && nick.includes(q))) return 0;
+    if (t.name.startsWith(q)) return 1;
+    return t.name.includes(q) || String(t.norad).startsWith(q) ? 2 : 3;
+  };
+  return allTLEs.map(t => [rank(t), t]).filter(([r]) => r < 3)
+    .sort((a, b) => a[0] - b[0]).slice(0, 8).map(([, t]) => t);
+}
+
+function openSat(norad) {
+  searchResults.hidden = true;
+  if (selectedNorad === String(norad)) document.getElementById('dd-name').focus();
+  else selectSat(norad);
+}
+
+searchInput.addEventListener('input', () => {
+  const found = findSats(searchInput.value);
+  searchResults.hidden = !searchInput.value.trim();
+  searchResults.innerHTML = found.map(t =>
+    `<li><button type="button" data-norad="${t.norad}">${t.name}<span>${t.norad}</span></button></li>`).join('')
+    || '<li><p>No active satellite matches. Try part of the name or its NORAD ID.</p></li>';
+  if (!searchResults.hidden) announce(found.length ? `${found.length} matches shown` : 'No matches');
+});
+searchResults.addEventListener('click', e => {
+  const hit = e.target.closest('button');
+  if (hit) openSat(hit.dataset.norad);
+});
+document.getElementById('search').addEventListener('submit', e => {
+  e.preventDefault();
+  const [first] = findSats(searchInput.value);
+  if (first) openSat(first.norad);
+});
+document.getElementById('search').addEventListener('keydown', e => {
+  if (e.key !== 'Escape' || searchResults.hidden) return;
+  e.stopPropagation();   // close the list, not the drawer
+  searchResults.hidden = true;
+  searchInput.focus();
+});
+document.addEventListener('click', e => { if (!e.target.closest('#search')) searchResults.hidden = true; });
+issBtn.addEventListener('click', () => openSat(ISS));
+
 // ─── Sky dome hover ─────────────────────────────────────────────────────────
 domeCanvas.addEventListener('mousemove', e => {
   const hit = nearestDot(e);
@@ -1629,6 +1712,8 @@ async function init() {
     allTLEs = loaded.map(t => ({ ...t, norad: t.norad ?? t.line1.substring(2, 7).trim() }));
     loadBarWrap.style.display = 'none';
     renderAll();
+    searchInput.disabled = false;
+    issBtn.disabled = !allTLEs.some(t => String(t.norad) === String(ISS));
     if (three) { three.satrecs = buildSatrecs(); updateSatPoints(true); }
   } catch(e) {
     statusBar.textContent = `Error loading data: ${e.message}. Try refreshing.`;
