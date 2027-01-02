@@ -10,7 +10,7 @@ A single-page web app that shows every satellite above your horizon right now �
 
 ### Views
 
-- **Globe** — an interactive Three.js globe (real NASA Blue Marble texture) that fills the opening screen with every active satellite. Choose "See your own sky" to stand at your location and look around at only the satellites above your horizon; click any dot to select it. A button hides the globe, and your choice is remembered.
+- **Globe** — an interactive Three.js globe (real NASA Blue Marble texture) that fills the opening screen with every active satellite. Choose "See your sky" to stand at your location and look around at only the satellites above your horizon; click any dot to select it. A button hides the globe, and your choice is remembered.
 - **Next over you** — the next four passes of the International Space Station, Tiangong and Hubble over your location.
 - **Your sky as a map** — a polar plot of the sky: center is straight up, the edge is the horizon, north at top.
 - **How high they fly** — altitude against distance along the ground, on a log scale so low and geostationary orbits both show.

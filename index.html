@@ -118,6 +118,11 @@
   body.no-globe #hero > .panel { position: static; width: auto; }
   body.no-globe #globe-controls { position: static; transform: none; grid-column: 1 / -1; align-items: flex-start; }
   body.no-globe :is(#three-mode, #three-filter, #three-hint) { display: none; }
+  #panel-toggle { display: none; }
+  @media (min-width: 1280px) {
+    body.in-sky:not(.no-globe) #panel-toggle { display: inline-flex; }
+    body.in-sky.bare-sky:not(.no-globe) #hero > .panel { display: none; }
+  }
 
   /* Above you */
   #above { max-width: 1360px; margin: 0 auto; padding: 24px 24px 72px; transition: padding .25s var(--ease); }
@@ -196,7 +201,7 @@
     #elev-slider { height: 44px; }
     footer a { display: inline-block; padding: 12px 0; }
   }
-  @media (max-width: 1000px) {
+  @media (max-width: 1279px) {
     header { flex-wrap: wrap; padding: 12px 16px; }
     #search { order: 3; width: 100%; }
     #loc-msg { top: 116px; right: 16px; left: 16px; width: auto; }
@@ -214,6 +219,8 @@
     #scatter-wrap { height: 300px; }
   }
   @media (max-width: 760px) {
+    #globe-controls > div { gap: 6px; }
+    #globe-controls .btn { padding: 0 9px; font-size: 13px; }
     .bar h2 { flex: 1; min-width: 0; font-size: 20px; }
     .height { order: 1; width: 100%; }
     #elev-slider { flex: 1; }
@@ -221,6 +228,7 @@
     tbody td:first-child { white-space: normal; min-width: 130px; }
     #detail-drawer { inset: auto 0 0; width: auto; max-height: 72svh; border-radius: 16px 16px 0 0; transform: translateY(110%); }
   }
+  @media (max-width: 380px) { .brand { font-size: 14px; } #locate-btn { padding: 0 10px; } #locate-btn svg { display: none; } #globe-controls .btn { padding: 0 6px; gap: 6px; } }
   @media (prefers-reduced-motion: reduce) { *, ::after { transition: none !important; animation: none !important; } }
 </style>
 </head>
@@ -251,8 +259,9 @@
 
   <div id="globe-controls">
     <div>
-      <button type="button" class="btn primary" id="three-mode" hidden>See your own sky</button>
+      <button type="button" class="btn primary" id="three-mode" hidden>See your sky</button>
       <label class="btn" id="three-filter"><input type="checkbox" id="three-filter-cb"> Only above me</label>
+      <button type="button" class="btn" id="panel-toggle" aria-controls="overview passes">Show panels</button>
       <button type="button" class="btn" id="three-toggle" aria-controls="three-section">Hide globe</button>
     </div>
     <p id="three-hint">Loading the globe</p>
@@ -1067,8 +1076,8 @@ function renderDrawer() {
   const now  = new Date();
   const live = positionOf(base, now, satellite.gstime(now));
   const color = CAT_COLORS[base.category];
-  document.getElementById('dd-name').textContent  = base.name;
-  document.getElementById('dd-kind').innerHTML = `<i style="background:${color}"></i>${catLabel(base.category)}, catalog no. ${selectedNorad}`;
+  document.getElementById('dd-name').textContent  = STATIONS[selectedNorad] || base.name;
+  document.getElementById('dd-kind').innerHTML = `<i style="background:${color}"></i>${catLabel(base.category)}, ${STATIONS[selectedNorad] ? `listed as ${base.name}, ` : ''}catalog no. ${selectedNorad}`;
 
   // About: launch (from TLE) + any SATCAT fields merged into the record
   const rec = base;
@@ -1164,7 +1173,7 @@ searchInput.addEventListener('input', () => {
   const found = findSats(searchInput.value);
   searchResults.hidden = !searchInput.value.trim();
   searchResults.innerHTML = found.map(t =>
-    `<li><button type="button" data-norad="${t.norad}">${t.name}<span>${t.norad}</span></button></li>`).join('')
+    `<li><button type="button" data-norad="${t.norad}">${STATIONS[t.norad] || t.name}<span>${t.norad}</span></button></li>`).join('')
     || '<li><p>No active satellite matches. Try part of the name.</p></li>';
   if (!searchResults.hidden) announce(found.length ? `${found.length} matches shown` : 'No matches');
 });
@@ -1632,6 +1641,7 @@ function showSkyParts(on) {
 function enterPlanetarium(dur = 1300) {
   if (!three) return;
   three.mode = 'planetarium';
+  document.body.classList.add('in-sky');
   placeSky();
   const { north, up } = localAxes();
   const south = observer.latitude >= 0;   // face the geostationary arc
@@ -1647,12 +1657,13 @@ function enterPlanetarium(dur = 1300) {
 function enterGlobe() {
   if (!three) return;
   three.mode = 'globe';
+  document.body.classList.remove('in-sky');
   showSkyParts(false);
   tweenCamera({
     pos: globeView(three.camera.aspect), target: new THREE.Vector3(),
     up: new THREE.Vector3(0, 1, 0), fov: 45,
   }, 1300, () => { setControls(); updateSatPoints(true); });
-  document.getElementById('three-mode').textContent = 'See your own sky';
+  document.getElementById('three-mode').textContent = 'See your sky';
   document.getElementById('three-hint').textContent = GLOBE_HINT;
 }
 
@@ -1691,6 +1702,20 @@ window.addEventListener('resize', resizeThree);
   document.getElementById('three-filter-cb').addEventListener('change', e => {
     if (three) { three.filtered = e.target.checked; updateSatPoints(true); }
   });
+  const PANELS_KEY = 'sat_sky_panels', panelBtn = document.getElementById('panel-toggle');
+  function setPanels(show) {
+    document.body.classList.toggle('bare-sky', !show);
+    panelBtn.textContent = show ? 'Hide panels' : 'Show panels';
+  }
+  let panelsShown = false;
+  try { panelsShown = localStorage.getItem(PANELS_KEY) === '1'; } catch (e) { /* storage blocked */ }
+  setPanels(panelsShown);
+  panelBtn.addEventListener('click', () => {
+    const show = document.body.classList.contains('bare-sky');
+    try { localStorage.setItem(PANELS_KEY, show ? '1' : ''); } catch (e) { /* storage blocked */ }
+    setPanels(show);
+  });
+
   const HIDE_KEY = 'sat_globe_hidden';
   const pause = () => { if (three && three.raf) { cancelAnimationFrame(three.raf); three.raf = null; } };
 
